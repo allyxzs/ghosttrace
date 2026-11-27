@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    # Produção: SEM valores padrão — ausência de variável aborta o startup
+    # com erro claro em vez de subir com credencial de desenvolvimento.
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+ghosttrace:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Superfície mínima em produção: apenas health, sem detalhes internos.
+        include: health
+  endpoint:
+    health:
+      show-details: never
