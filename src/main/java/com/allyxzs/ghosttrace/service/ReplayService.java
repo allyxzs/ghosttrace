@@ -22,6 +22,8 @@ import java.util.UUID;
 @Service
 public class ReplayService {
 
+    static final int MAX_STEPS = 200;
+
     private final IncidentRepository incidents;
     private final CapturedEventRepository events;
     private final ReplayRepository replays;
@@ -40,7 +42,8 @@ public class ReplayService {
         Incident incident = incidents.findById(incidentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Incidente não encontrado"));
 
-        List<CapturedEvent> incidentEvents = events.findByFingerprintOrderByOccurredAtAsc(incident.getFingerprint());
+        List<CapturedEvent> incidentEvents = events.findByFingerprintOrderByOccurredAtAsc(
+                incident.getFingerprint(), org.springframework.data.domain.PageRequest.of(0, MAX_STEPS));
         if (incidentEvents.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Nenhum evento para este incidente");
         }
@@ -59,7 +62,9 @@ public class ReplayService {
             step.put("traceId", event.getTraceId());
             step.put("service", event.getServiceName());
             step.put("operation", event.getOperation());
-            step.put("attributes", event.getAttributes());
+            step.put("severity", event.getSeverity());
+            step.put("occurredAt", event.getOccurredAt().toString());
+            step.put("attributes", parseAttributes(event.getAttributes()));
             steps.add(step);
         }
         scenario.put("steps", steps);
@@ -74,6 +79,30 @@ public class ReplayService {
         Replay saved = replays.save(replay);
 
         return new ReplayView(saved.getId(), incident.getId(), saved.getStatus(), scenario);
+    }
+
+    /** Atributos voltam como objeto JSON, não como string duplamente codificada. */
+    private Object parseAttributes(String attributesJson) {
+        if (attributesJson == null) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(attributesJson, Object.class);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.List<ReplayView> listReplays(UUID incidentId) {
+        if (!incidents.existsById(incidentId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Incidente não encontrado");
+        }
+        return replays.findByIncidentIdOrderByCreatedAtDesc(incidentId,
+                        org.springframework.data.domain.PageRequest.of(0, 50)).stream()
+                .map(r -> new ReplayView(r.getId(), incidentId, r.getStatus(),
+                        Map.of("createdAt", r.getCreatedAt().toString())))
+                .toList();
     }
 
     private String toJson(Map<String, Object> value) {

@@ -2,8 +2,7 @@ package com.allyxzs.ghosttrace.config;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
+import jakarta.annotation.PostConstruct;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -15,7 +14,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @org.springframework.context.annotation.Profile("prod")
-public class ProductionGuard implements ApplicationRunner {
+public class ProductionGuard {
 
     private static final Logger log = LoggerFactory.getLogger(ProductionGuard.class);
     private static final String DEV_DB_PASSWORD = "ghosttrace";
@@ -26,8 +25,10 @@ public class ProductionGuard implements ApplicationRunner {
         this.environment = environment;
     }
 
-    @Override
-    public void run(ApplicationArguments args) {
+    // @PostConstruct: aborta durante a subida do contexto, antes de o
+    // servidor web aceitar requisições (ApplicationRunner rodaria depois).
+    @PostConstruct
+    public void verify() {
         String password = environment.getProperty("spring.datasource.password");
         if (DEV_DB_PASSWORD.equals(password)) {
             log.error("event=startup_aborted reason=dev_default_db_password_in_production");
@@ -38,6 +39,11 @@ public class ProductionGuard implements ApplicationRunner {
         if (password == null || password.isBlank()) {
             log.error("event=startup_aborted reason=missing_db_password");
             throw new IllegalStateException("Perfil 'prod' exige DB_PASSWORD definido.");
+        }
+        String brokers = environment.getProperty("ghosttrace.kafka.bootstrap-servers");
+        if (brokers == null || brokers.isBlank()) {
+            log.error("event=startup_aborted reason=missing_kafka_bootstrap");
+            throw new IllegalStateException("Perfil 'prod' exige KAFKA_BOOTSTRAP_SERVERS definido.");
         }
     }
 }

@@ -43,3 +43,8 @@ otel:
     exporter: none
   logs:
     exporter: none
+
+server:
+  error:
+    include-message: never
+    include-stacktrace: never

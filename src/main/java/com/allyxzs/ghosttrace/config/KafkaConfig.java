@@ -74,6 +74,12 @@ public class KafkaConfig {
         props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         props.put(ProducerConfig.ACKS_CONFIG, "all");
         props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        // Broker fora do ar não pode segurar a thread da API: sem estes
+        // limites, send() bloqueia até 60 s (max.block.ms padrão) esperando
+        // metadados. A cópia durável já foi gravada; falhar rápido é melhor.
+        props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, 5_000);
+        props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 15_000);
+        props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 5_000);
         return new DefaultKafkaProducerFactory<>(props,
                 new StringSerializer(),
                 new JsonSerializer<>(kafkaObjectMapper()));
@@ -90,6 +96,7 @@ public class KafkaConfig {
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         props.put(ConsumerConfig.GROUP_ID_CONFIG, "ghosttrace-consumer");
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 100);
 
         JsonDeserializer<EventRequest> jsonDeserializer =
                 new JsonDeserializer<>(EventRequest.class, kafkaObjectMapper());

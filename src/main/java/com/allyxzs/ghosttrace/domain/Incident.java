@@ -37,6 +37,9 @@ public class Incident {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Column(name = "resolved_at")
+    private Instant resolvedAt;
+
     public Incident() {
     }
 
@@ -106,5 +109,13 @@ public class Incident {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getResolvedAt() {
+        return resolvedAt;
+    }
+
+    public void setResolvedAt(Instant resolvedAt) {
+        this.resolvedAt = resolvedAt;
     }
 }

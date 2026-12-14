@@ -1,16 +1,14 @@
 package com.allyxzs.ghosttrace.service;
 
 import com.allyxzs.ghosttrace.domain.CapturedEvent;
-import com.allyxzs.ghosttrace.service.IngestionService.EventRequest;
+import com.allyxzs.ghosttrace.repository.CapturedEventRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.UUID;
-import java.util.concurrent.Executor;
 
 /**
  * Ingestão síncrona pela API HTTP.
@@ -22,9 +20,14 @@ import java.util.concurrent.Executor;
  * {@link EventRequest} como JSON plano — o mesmo contrato esperado pelo
  * consumidor ({@code KafkaConfig}).
  *
- * Resiliência: falha de publicação no Kafka nunca derruba a ingestão; a cópia
- * durável no PostgreSQL é a fonte de verdade e o aviso fica em log
- * estruturado ({@code event=kafka_publish_failed}).
+ * Idempotência: reenviar o mesmo evento (mesmo traceId + serviço + tipo +
+ * instante, o mesmo critério de deduplicação do consumidor) devolve o
+ * registro existente com {@code duplicate=true} em vez de gravar de novo —
+ * retry de cliente não infla a contagem de ocorrências.
+ *
+ * Resiliência: falha de publicação no Kafka ou de detecção nunca derruba a
+ * ingestão depois que a cópia durável foi gravada; o aviso fica em log
+ * estruturado e a resposta continua 202.
  */
 @Service
 public class IngestionService {
@@ -32,20 +35,20 @@ public class IngestionService {
     private static final Logger log = LoggerFactory.getLogger(IngestionService.class);
 
     private final EventPersistenceService persistence;
+    private final CapturedEventRepository events;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final PatternDetectionService detection;
-    private final Executor correlationExecutor;
     private final String eventTopic;
 
     public IngestionService(EventPersistenceService persistence,
+                            CapturedEventRepository events,
                             KafkaTemplate<String, Object> kafkaTemplate,
                             PatternDetectionService detection,
-                            @Qualifier("correlationExecutor") Executor correlationExecutor,
                             @Value("${ghosttrace.kafka.topic}") String eventTopic) {
         this.persistence = persistence;
+        this.events = events;
         this.kafkaTemplate = kafkaTemplate;
         this.detection = detection;
-        this.correlationExecutor = correlationExecutor;
         this.eventTopic = eventTopic;
     }
 
@@ -54,22 +57,34 @@ public class IngestionService {
         validate(sanitized);
         String fingerprint = EventSanitizer.fingerprintOf(sanitized);
 
-        CapturedEvent saved = persistence.persist(sanitized, fingerprint);
-        publish(saved, sanitized);
+        var existing = events.findFirstByTraceIdAndServiceNameAndEventTypeAndOccurredAtOrderByReceivedAtAsc(
+                sanitized.traceId(), sanitized.serviceName(), sanitized.eventType(), sanitized.occurredAt());
+        if (existing.isPresent()) {
+            log.info("event=ingest_duplicate traceId={} eventId={}", sanitized.traceId(), existing.get().getId());
+            return new IngestionResult(existing.get().getId(), fingerprint, null, false, true);
+        }
 
-        if (isError(sanitized)) {
-            Long incidentId = detection.onNewError(fingerprint);
-            if (incidentId != null) {
-                return new IngestionResult(saved.getId(), fingerprint, incidentId, true);
+        CapturedEvent saved = persistence.persist(sanitized, fingerprint);
+        publish(saved, sanitized, fingerprint);
+
+        UUID incidentId = null;
+        if (EventSanitizer.isError(sanitized.severity())) {
+            try {
+                incidentId = detection.onNewError(fingerprint, sanitized.occurredAt());
+            } catch (RuntimeException e) {
+                // O evento já está durável; detecção é derivada e pode ser
+                // refeita no próximo erro. Não transformar em 500 (o retry
+                // do cliente duplicaria o evento).
+                log.warn("event=detection_failed traceId={} fingerprint={}", sanitized.traceId(), fingerprint, e);
             }
         }
 
-        return new IngestionResult(saved.getId(), fingerprint, null, false);
+        return new IngestionResult(saved.getId(), fingerprint, incidentId, incidentId != null, false);
     }
 
-    private void publish(CapturedEvent saved, EventRequest sanitized) {
+    private void publish(CapturedEvent saved, EventRequest sanitized, String fingerprint) {
         try {
-            kafkaTemplate.send(eventTopic, saved.getFingerprint(), sanitized)
+            kafkaTemplate.send(eventTopic, fingerprint, sanitized)
                     .whenComplete((result, ex) -> {
                         if (ex != null) {
                             log.warn("event=kafka_publish_failed traceId={} action=kept_durable_copy",
@@ -94,11 +109,6 @@ public class IngestionService {
         }
     }
 
-    private boolean isError(EventRequest request) {
-        String severity = request.severity() == null ? "" : request.severity();
-        return "ERROR".equalsIgnoreCase(severity) || "FATAL".equalsIgnoreCase(severity);
-    }
-
     public record EventRequest(
             @jakarta.validation.constraints.NotBlank String traceId,
             String spanId,
@@ -116,6 +126,7 @@ public class IngestionService {
             java.time.Instant occurredAt) {
     }
 
-    public record IngestionResult(UUID eventId, String fingerprint, Long incidentId, boolean incidentDetected) {
+    public record IngestionResult(UUID eventId, String fingerprint, UUID incidentId,
+                                  boolean incidentDetected, boolean duplicate) {
     }
 }

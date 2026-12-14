@@ -7,6 +7,7 @@ import com.allyxzs.ghosttrace.service.ReplayService;
 import com.allyxzs.ghosttrace.service.ReportGenerator;
 import com.allyxzs.ghosttrace.service.TimelineBuilder;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -40,8 +41,10 @@ public class IncidentController {
     }
 
     @GetMapping
-    public List<Incident> list(@RequestParam(required = false) IncidentStatus status) {
-        return incidents.list(status);
+    public List<Incident> list(@RequestParam(required = false) IncidentStatus status,
+                               @RequestParam(required = false) String service,
+                               @RequestParam(defaultValue = "100") int limit) {
+        return incidents.list(status, service, limit);
     }
 
     @GetMapping("/{id}")
@@ -52,10 +55,16 @@ public class IncidentController {
     }
 
     @PatchMapping("/{id}/status")
-    public Incident updateStatus(@PathVariable UUID id, @RequestBody Map<String, String> body) {
+    public Incident updateStatus(@PathVariable UUID id,
+                                 @RequestBody(required = false) Map<String, String> body) {
+        String raw = body == null ? null : body.get("status");
+        if (raw == null || raw.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Informe o status (OPEN, INVESTIGATING ou RESOLVED)");
+        }
         IncidentStatus status;
         try {
-            status = IncidentStatus.valueOf(body.getOrDefault("status", "").trim().toUpperCase());
+            status = IncidentStatus.valueOf(raw.strip().toUpperCase());
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Status inválido");
         }
@@ -72,7 +81,12 @@ public class IncidentController {
         return ResponseEntity.status(HttpStatus.CREATED).body(replays.createReplay(id));
     }
 
-    @GetMapping("/{id}/report")
+    @GetMapping("/{id}/replays")
+    public List<ReplayService.ReplayView> listReplays(@PathVariable UUID id) {
+        return replays.listReplays(id);
+    }
+
+    @GetMapping(value = "/{id}/report", produces = MediaType.TEXT_MARKDOWN_VALUE + ";charset=UTF-8")
     public ResponseEntity<String> report(@PathVariable UUID id) {
         return reports.generate(id)
                 .map(ResponseEntity::ok)

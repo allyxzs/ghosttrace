@@ -57,7 +57,12 @@ public class EventPersistenceService {
             return null;
         }
         try {
-            return objectMapper.writeValueAsString(value);
+            String json = objectMapper.writeValueAsString(value);
+            if (json.length() > 16_384) {
+                log.warn("event=attributes_too_large bytes={} action=stored_without_attributes", json.length());
+                return null;
+            }
+            return json;
         } catch (JsonProcessingException e) {
             log.warn("event=attributes_serialization_failed action=stored_without_attributes");
             return null;

@@ -34,13 +34,16 @@ public class CorrelationService {
 
     private final CapturedEventRepository events;
     private final EventPersistenceService persistence;
+    private final PatternDetectionService detection;
     private final List<EventEnricher> enrichers;
 
     public CorrelationService(CapturedEventRepository events,
                               EventPersistenceService persistence,
+                              PatternDetectionService detection,
                               ObjectProvider<EventEnricher> enrichers) {
         this.events = events;
         this.persistence = persistence;
+        this.detection = detection;
         this.enrichers = enrichers.orderedStream().toList();
     }
 
@@ -57,11 +60,16 @@ public class CorrelationService {
 
         if (!alreadyPersisted) {
             persistence.persist(event, fingerprint);
+            if (EventSanitizer.isError(event.severity())) {
+                // Produtores diretos ao Kafka também alimentam a detecção —
+                // antes, só eventos vindos da API abriam incidente.
+                detection.onNewError(fingerprint, event.occurredAt());
+            }
         }
 
         List<CapturedEvent> trace = events.findByTraceIdOrderByOccurredAtAsc(event.traceId());
         long errorsInTrace = trace.stream()
-                .filter(e -> "ERROR".equalsIgnoreCase(e.getSeverity()))
+                .filter(e -> EventSanitizer.isError(e.getSeverity()))
                 .count();
         long servicesInTrace = trace.stream()
                 .map(CapturedEvent::getServiceName)

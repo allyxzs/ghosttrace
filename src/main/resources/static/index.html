@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GhostTrace — caça-fantasmas de falhas intermitentes</title>
+<style>
+  :root{
+    --bg:#0d0a1a; --bg2:#14102a; --panel:#1a1533; --panel2:#211a42;
+    --ink:#ece8ff; --muted:#a79fd1; --line:#332a63;
+    --teal:#2ee6c8; --violet:#8b6cff; --amber:#ffb454; --red:#ff5d7a; --green:#51e39a;
+    --radius:16px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:
+    radial-gradient(900px 500px at 85% -10%, rgba(139,108,255,.28), transparent 60%),
+    radial-gradient(700px 420px at -10% 20%, rgba(46,230,200,.14), transparent 55%),
+    linear-gradient(180deg,var(--bg),var(--bg2));
+    color:var(--ink);font-family:ui-rounded,"Segoe UI",system-ui,-apple-system,sans-serif;min-height:100vh}
+  a{color:var(--teal)}
+  header{max-width:1180px;margin:0 auto;padding:34px 22px 8px;display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+  .ghost{flex:0 0 auto;filter:drop-shadow(0 0 18px rgba(139,108,255,.55))}
+  h1{font-size:clamp(30px,5vw,46px);margin:0;letter-spacing:-.5px}
+  h1 .trace{background:linear-gradient(90deg,var(--teal),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:var(--muted);max-width:640px;margin:6px 0 0;line-height:1.55}
+  .badge{display:inline-block;padding:3px 10px;border:1px solid var(--line);border-radius:999px;
+    font-size:12px;color:var(--muted);background:rgba(255,255,255,.03)}
+  .badge.demo{color:var(--amber);border-color:rgba(255,180,84,.5)}
+  main{max-width:1180px;margin:0 auto;padding:18px 22px 60px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:14px 0 22px}
+  .card{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--line);
+    border-radius:var(--radius);padding:18px}
+  .card .num{font-size:34px;font-weight:800;line-height:1}
+  .card .lbl{color:var(--muted);font-size:13px;margin-top:6px}
+  .card.hot .num{color:var(--red)} .card.ok .num{color:var(--green)} .card.spec .num{color:var(--teal)}
+  section{background:rgba(26,21,51,.72);border:1px solid var(--line);border-radius:var(--radius);
+    padding:20px;margin-bottom:20px;backdrop-filter:blur(4px)}
+  h2{margin:0 0 4px;font-size:20px}
+  .hint{color:var(--muted);font-size:13px;margin:0 0 14px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button,select,input{background:#120d28;color:var(--ink);border:1px solid var(--line);
+    border-radius:10px;padding:9px 14px;font-size:14px;font-family:inherit}
+  button{cursor:pointer;background:linear-gradient(90deg,rgba(46,230,200,.18),rgba(139,108,255,.22))}
+  button:hover{border-color:var(--teal)}
+  button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+  .incident{display:grid;grid-template-columns:1fr auto;gap:6px 16px;width:100%;text-align:left;
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px}
+  .incident:hover{border-color:var(--violet)}
+  .incident .exc{font-weight:700;word-break:break-all}
+  .incident .meta{color:var(--muted);font-size:13px}
+  .pill{font-size:11px;font-weight:800;letter-spacing:.6px;padding:4px 10px;border-radius:999px;height:fit-content}
+  .pill.OPEN{background:rgba(255,93,122,.16);color:var(--red);border:1px solid rgba(255,93,122,.5)}
+  .pill.INVESTIGATING{background:rgba(255,180,84,.14);color:var(--amber);border:1px solid rgba(255,180,84,.5)}
+  .pill.RESOLVED{background:rgba(81,227,154,.13);color:var(--green);border:1px solid rgba(81,227,154,.5)}
+  .fall{margin-top:8px}
+  .step{display:grid;grid-template-columns:170px 1fr 90px;gap:12px;align-items:center;padding:5px 0;font-size:13px}
+  .step .svc{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .barwrap{position:relative;height:16px;background:rgba(255,255,255,.04);border-radius:6px}
+  .bar{position:absolute;top:2px;height:12px;border-radius:5px;min-width:8px;
+    background:linear-gradient(90deg,var(--violet),var(--teal))}
+  .bar.err{background:linear-gradient(90deg,var(--red),var(--amber))}
+  .step .when{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+  pre.report{white-space:pre-wrap;background:#0f0b22;border:1px solid var(--line);border-radius:12px;
+    padding:16px;font-size:13px;line-height:1.55;overflow:auto;max-height:420px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600}
+  .sev{font-weight:800}.sev.ERROR,.sev.FATAL{color:var(--red)}.sev.WARN{color:var(--amber)}.sev.INFO{color:var(--teal)}
+  .empty{color:var(--muted);padding:18px 0}
+  footer{max-width:1180px;margin:0 auto;padding:0 22px 40px;color:var(--muted);font-size:13px}
+  @media(max-width:640px){.step{grid-template-columns:110px 1fr 70px}}
+</style>
+</head>
+<body>
+<header>
+  <svg class="ghost" width="74" height="84" viewBox="0 0 74 84" role="img" aria-label="Fantasma do GhostTrace">
+    <path d="M37 4c17 0 29 13 29 32v40l-10-8-9 8-10-8-9 8-10-8-10 8V36C8 17 20 4 37 4z"
+      fill="rgba(139,108,255,.16)" stroke="#8b6cff" stroke-width="2.5"/>
+    <circle cx="27" cy="34" r="4" fill="#2ee6c8"/><circle cx="47" cy="34" r="4" fill="#2ee6c8"/>
+    <path d="M14 58h14l5-9 6 16 5-7h16" fill="none" stroke="#2ee6c8" stroke-width="2.5" stroke-linejoin="round"/>
+  </svg>
+  <div>
+    <h1>Ghost<span class="trace">Trace</span></h1>
+    <p class="sub">Falhas intermitentes somem quando você olha. O GhostTrace captura cada evento,
+      correlaciona os traces e reconstrói a cena do crime — mesmo depois que o fantasma foi embora.</p>
+    <p><span class="badge" id="mode">conectando à API…</span>
+       <span class="badge">Java 25 · Spring Boot · Kafka · PostgreSQL</span></p>
+  </div>
+</header>
+
+<main>
+  <div class="cards" id="cards" aria-live="polite"></div>
+
+  <section>
+    <h2>Incidentes detectados</h2>
+    <p class="hint">Mesmo fingerprint repetido dentro da janela = incidente. Clique para ver a timeline reconstruída.</p>
+    <div class="row" style="margin-bottom:14px">
+      <label>Status
+        <select id="statusFilter">
+          <option value="">todos</option><option>OPEN</option>
+          <option>INVESTIGATING</option><option>RESOLVED</option>
+        </select></label>
+      <label>Serviço <input id="serviceFilter" type="search" placeholder="ex.: checkout"></label>
+      <button id="refresh" type="button">Atualizar</button>
+      <button id="simulate" type="button">Simular falha intermitente</button>
+    </div>
+    <div id="incidents"><p class="empty">Carregando…</p></div>
+  </section>
+
+  <section id="detailSection" hidden>
+    <h2 id="detailTitle">Timeline</h2>
+    <p class="hint" id="detailHint"></p>
+    <div class="fall" id="waterfall"></div>
+    <div class="row" style="margin:16px 0">
+      <button id="btnInvestigate" type="button">Marcar INVESTIGATING</button>
+      <button id="btnResolve" type="button">Marcar RESOLVED</button>
+      <button id="btnReplay" type="button">Registrar replay</button>
+      <span class="badge" id="actionResult"></span>
+    </div>
+    <h2>Relatório técnico</h2>
+    <pre class="report" id="report">—</pre>
+  </section>
+
+  <section>
+    <h2>Eventos recentes</h2>
+    <p class="hint">Busca direta na cópia durável (PostgreSQL), a fonte de verdade da investigação.</p>
+    <div id="events"><p class="empty">Carregando…</p></div>
+  </section>
+</main>
+
+<footer>GhostTrace 0.2.0 — replay registra o cenário sem executar chamadas reais; a API não tem
+  autenticação e pressupõe rede protegida. Detalhes no README do repositório.</footer>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+let demo = false, currentIncident = null;
+
+const DEMO = {
+  stats:{totalEvents:1284,totalIncidents:3,errorsLast24h:17,
+    eventsBySeverity:{INFO:1042,WARN:159,ERROR:79,FATAL:4},
+    incidentsByStatus:{OPEN:1,INVESTIGATING:1,RESOLVED:1},
+    topServices:[{service:"checkout-api",events:512},{service:"payments",events:388}]},
+  incidents:[
+    {id:"demo-1",fingerprint:"9f2ac41bd807e55a1c09d3f77b21e6aa",exceptionType:"java.util.concurrent.TimeoutException",
+     serviceName:"checkout-api",status:"OPEN",occurrenceCount:14,
+     firstSeenAt:"2026-12-14T11:02:00Z",lastSeenAt:"2026-12-14T17:48:00Z"},
+    {id:"demo-2",fingerprint:"51bd09e27aa34c1f9d0b77e2a51c8d40",exceptionType:"java.sql.SQLTransientConnectionException",
+     serviceName:"payments",status:"INVESTIGATING",occurrenceCount:6,
+     firstSeenAt:"2026-12-13T22:15:00Z",lastSeenAt:"2026-12-14T09:31:00Z"},
+    {id:"demo-3",fingerprint:"c077aa19d4e64b2f8a01c5d93e77b102",exceptionType:"java.lang.NullPointerException",
+     serviceName:"catalog",status:"RESOLVED",occurrenceCount:3,
+     firstSeenAt:"2026-12-12T08:00:00Z",lastSeenAt:"2026-12-12T08:20:00Z"}],
+  timeline:{traceCount:3,stepCount:7,span:"PT6M12S",truncated:false,steps:[
+    {at:"2026-12-14T17:41:02Z",service:"gateway",eventType:"HTTP",severity:"INFO",operation:"POST /checkout",message:"requisição recebida",durationMs:12},
+    {at:"2026-12-14T17:41:03Z",service:"checkout-api",eventType:"EVENT",severity:"INFO",operation:"reserve-stock",message:"reserva iniciada",durationMs:240},
+    {at:"2026-12-14T17:41:05Z",service:"inventory",eventType:"EVENT",severity:"WARN",operation:"SELECT stock",message:"lock aguardando 2s",durationMs:2100},
+    {at:"2026-12-14T17:41:08Z",service:"checkout-api",eventType:"EXCEPTION",severity:"ERROR",operation:"POST /checkout",message:"Timeout ao reservar estoque",durationMs:5000},
+    {at:"2026-12-14T17:44:31Z",service:"checkout-api",eventType:"EXCEPTION",severity:"ERROR",operation:"POST /checkout",message:"Timeout ao reservar estoque",durationMs:5000},
+    {at:"2026-12-14T17:47:14Z",service:"payments",eventType:"EVENT",severity:"INFO",operation:"authorize",message:"autorizado",durationMs:180},
+    {at:"2026-12-14T17:48:00Z",service:"checkout-api",eventType:"EXCEPTION",severity:"FATAL",operation:"POST /checkout",message:"Timeout ao reservar estoque",durationMs:5000}]},
+  report:"# Relatório técnico de incidente\n\n- **Exceção:** java.util.concurrent.TimeoutException\n- **Serviço:** checkout-api\n- **Ocorrências:** 14\n\n## Resumo\n\nA exceção ocorreu 14 vezes em 3 traces distintos. A distribuição ao longo do tempo sugere comportamento intermitente.",
+  events:[
+    {occurredAt:"2026-12-14T17:48:00Z",serviceName:"checkout-api",severity:"FATAL",eventType:"EXCEPTION",operation:"POST /checkout",message:"Timeout ao reservar estoque"},
+    {occurredAt:"2026-12-14T17:47:14Z",serviceName:"payments",severity:"INFO",eventType:"EVENT",operation:"authorize",message:"autorizado"},
+    {occurredAt:"2026-12-14T17:44:31Z",serviceName:"checkout-api",severity:"ERROR",eventType:"EXCEPTION",operation:"POST /checkout",message:"Timeout ao reservar estoque"}]
+};
+
+async function api(path, options){
+  const r = await fetch(path, options);
+  if(!r.ok) throw new Error(r.status + " " + path);
+  const ct = r.headers.get("content-type") || "";
+  return ct.includes("json") ? r.json() : r.text();
+}
+const esc = s => String(s ?? "—").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = iso => iso ? new Date(iso).toLocaleString("pt-BR") : "—";
+
+function renderCards(st){
+  const open = (st.incidentsByStatus.OPEN||0) + (st.incidentsByStatus.INVESTIGATING||0);
+  $("#cards").innerHTML = [
+    ["spec", st.totalEvents, "eventos capturados"],
+    ["hot", st.errorsLast24h, "erros nas últimas 24 h"],
+    ["", st.totalIncidents, "incidentes detectados"],
+    [open ? "hot" : "ok", open, "incidentes em aberto"],
+  ].map(([cls,num,lbl]) =>
+    `<div class="card ${cls}"><div class="num">${esc(num)}</div><div class="lbl">${esc(lbl)}</div></div>`).join("");
+}
+
+function renderIncidents(list){
+  if(!list.length){ $("#incidents").innerHTML = '<p class="empty">Nenhum incidente por aqui. O fantasma está quieto… por enquanto.</p>'; return; }
+  $("#incidents").innerHTML = list.map(i => `
+    <button type="button" class="incident" data-id="${esc(i.id)}">
+      <span><span class="exc">${esc(i.exceptionType)}</span><br>
+      <span class="meta">${esc(i.serviceName)} · ${esc(i.occurrenceCount)} ocorrências ·
+        primeira ${fmt(i.firstSeenAt)} · última ${fmt(i.lastSeenAt)}<br>
+        fingerprint ${esc(String(i.fingerprint).slice(0,16))}…</span></span>
+      <span class="pill ${esc(i.status)}">${esc(i.status)}</span>
+    </button>`).join("");
+  document.querySelectorAll(".incident").forEach(b =>
+    b.addEventListener("click", () => openIncident(b.dataset.id)));
+}
+
+function renderEvents(list){
+  if(!list.length){ $("#events").innerHTML = '<p class="empty">Nenhum evento ainda. Ingira um via POST /api/v1/events.</p>'; return; }
+  $("#events").innerHTML = `<table><thead><tr><th>Quando</th><th>Serviço</th><th>Severidade</th>
+    <th>Operação</th><th>Mensagem</th></tr></thead><tbody>` + list.map(e => `<tr>
+      <td>${fmt(e.occurredAt)}</td><td>${esc(e.serviceName)}</td>
+      <td class="sev ${esc(e.severity)}">${esc(e.severity)}</td>
+      <td>${esc(e.operation)}</td><td>${esc(e.message)}</td></tr>`).join("") + "</tbody></table>";
+}
+
+function renderTimeline(tl){
+  const times = tl.steps.map(s => new Date(s.at).getTime());
+  const t0 = Math.min(...times), t1 = Math.max(...times), span = Math.max(t1 - t0, 1);
+  $("#waterfall").innerHTML = tl.steps.map(s => {
+    const width = Math.max(3, Math.min(30, (s.durationMs || 100) / 200));
+    const left = ((new Date(s.at).getTime() - t0) / span * (100 - width)).toFixed(1);
+    const err = s.severity === "ERROR" || s.severity === "FATAL";
+    return `<div class="step"><span class="svc" title="${esc(s.operation)}">${esc(s.service)}</span>
+      <span class="barwrap"><span class="bar ${err ? "err" : ""}" style="left:${left}%;width:${width}%"
+        title="${esc(s.message)}"></span></span>
+      <span class="when">${new Date(s.at).toLocaleTimeString("pt-BR")}</span></div>`;
+  }).join("");
+  $("#detailHint").textContent =
+    `${tl.traceCount} traces correlacionados · ${tl.stepCount} passos` +
+    (tl.truncated ? " · timeline truncada no limite de segurança" : "");
+}
+
+async function openIncident(id){
+  currentIncident = id;
+  $("#detailSection").hidden = false;
+  $("#actionResult").textContent = "";
+  try{
+    const [tl, report] = demo
+      ? [DEMO.timeline, DEMO.report]
+      : await Promise.all([api(`/api/v1/incidents/${id}/timeline`),
+                           api(`/api/v1/incidents/${id}/report`)]);
+    $("#detailTitle").textContent = "Timeline reconstruída";
+    renderTimeline(tl);
+    $("#report").textContent = report;
+  }catch(e){ $("#report").textContent = "Não foi possível carregar: " + e.message; }
+  $("#detailSection").scrollIntoView({behavior:"smooth", block:"start"});
+}
+
+async function load(){
+  const status = $("#statusFilter").value, service = $("#serviceFilter").value.trim();
+  try{
+    const q = new URLSearchParams();
+    if(status) q.set("status", status);
+    if(service) q.set("service", service);
+    const [st, incidents, events] = await Promise.all([
+      api("/api/v1/stats"), api("/api/v1/incidents?" + q), api("/api/v1/events?limit=15")]);
+    demo = false;
+    $("#mode").textContent = "API conectada";
+    $("#mode").classList.remove("demo");
+    renderCards(st); renderIncidents(incidents); renderEvents(events);
+  }catch(e){
+    demo = true;
+    $("#mode").textContent = "modo demonstração (API fora do ar) — dados de exemplo";
+    $("#mode").classList.add("demo");
+    renderCards(DEMO.stats);
+    renderIncidents(DEMO.incidents.filter(i =>
+      (!status || i.status === status) && (!service || i.serviceName.includes(service))));
+    renderEvents(DEMO.events);
+  }
+}
+
+async function patchStatus(status){
+  if(!currentIncident) return;
+  if(demo){ $("#actionResult").textContent = "demo: nada foi alterado"; return; }
+  await api(`/api/v1/incidents/${currentIncident}/status`, {
+    method:"PATCH", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({status})});
+  $("#actionResult").textContent = "status → " + status;
+  load();
+}
+
+$("#refresh").addEventListener("click", load);
+$("#statusFilter").addEventListener("change", load);
+$("#serviceFilter").addEventListener("input", load);
+$("#btnInvestigate").addEventListener("click", () => patchStatus("INVESTIGATING"));
+$("#btnResolve").addEventListener("click", () => patchStatus("RESOLVED"));
+$("#btnReplay").addEventListener("click", async () => {
+  if(!currentIncident) return;
+  if(demo){ $("#actionResult").textContent = "demo: replay não registrado"; return; }
+  const r = await api(`/api/v1/incidents/${currentIncident}/replay`, {method:"POST"});
+  $("#actionResult").textContent = "replay registrado: " + r.status;
+});
+$("#simulate").addEventListener("click", async () => {
+  if(demo){ openIncident("demo-1"); return; }
+  const trace = () => [...crypto.getRandomValues(new Uint8Array(16))]
+    .map(b => b.toString(16).padStart(2,"0")).join("");
+  for(let i = 0; i < 2; i++){
+    await api("/api/v1/events", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({traceId:trace(), serviceName:"checkout-api", environment:"demo",
+        eventType:"EXCEPTION", severity:"ERROR", operation:"POST /checkout",
+        message:"Timeout ao reservar estoque",
+        exceptionType:"java.util.concurrent.TimeoutException", httpStatus:500, durationMs:5000,
+        occurredAt:new Date(Date.now() - i * 60000).toISOString()})});
+  }
+  await load();
+});
+load();
+</script>
+</body>
+</html>
