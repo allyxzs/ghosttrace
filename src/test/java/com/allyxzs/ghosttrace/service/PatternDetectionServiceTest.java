@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -27,19 +28,23 @@ class PatternDetectionServiceTest {
         IncidentRepository incidents = mock(IncidentRepository.class);
 
         Instant now = Instant.now();
-        when(events.findByFingerprintAndOccurredAtAfterOrderByOccurredAtAsc(eq("fp-1"), any(Instant.class)))
+        when(events.findByFingerprintAndOccurredAtBetweenOrderByOccurredAtAsc(eq("fp-1"), any(Instant.class), any(Instant.class)))
                 .thenReturn(List.of(event("t1", now.minusSeconds(20)), event("t2", now)));
         when(incidents.findByFingerprint("fp-1")).thenReturn(Optional.empty());
 
-        Incident saved = mock(Incident.class);
-        when(saved.getId()).thenReturn(42L);
-        when(incidents.save(any(Incident.class))).thenReturn(saved);
+        UUID id = UUID.randomUUID();
+        when(events.countByFingerprint("fp-1")).thenReturn(2L);
+        when(incidents.save(any(Incident.class))).thenAnswer(inv -> {
+            Incident i = inv.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(i, "id", id);
+            return i;
+        });
 
         PatternDetectionService service = new PatternDetectionService(events, incidents, 2, 30);
 
-        Long incidentId = service.onNewError("fp-1");
+        UUID incidentId = service.onNewError("fp-1", now);
 
-        assertThat(incidentId).isEqualTo(42L);
+        assertThat(incidentId).isEqualTo(id);
         verify(incidents).save(any(Incident.class));
     }
 
@@ -48,12 +53,12 @@ class PatternDetectionServiceTest {
         CapturedEventRepository events = mock(CapturedEventRepository.class);
         IncidentRepository incidents = mock(IncidentRepository.class);
 
-        when(events.findByFingerprintAndOccurredAtAfterOrderByOccurredAtAsc(eq("fp-1"), any(Instant.class)))
+        when(events.findByFingerprintAndOccurredAtBetweenOrderByOccurredAtAsc(eq("fp-1"), any(Instant.class), any(Instant.class)))
                 .thenReturn(List.of(event("t1", Instant.now())));
 
         PatternDetectionService service = new PatternDetectionService(events, incidents, 2, 30);
 
-        assertThat(service.onNewError("fp-1")).isNull();
+        assertThat(service.onNewError("fp-1", Instant.now())).isNull();
         verify(incidents, never()).save(any());
     }
 
@@ -63,14 +68,14 @@ class PatternDetectionServiceTest {
         IncidentRepository incidents = mock(IncidentRepository.class);
 
         Instant now = Instant.now();
-        when(events.findByFingerprintAndOccurredAtAfterOrderByOccurredAtAsc(eq("fp-1"), any(Instant.class)))
+        when(events.findByFingerprintAndOccurredAtBetweenOrderByOccurredAtAsc(eq("fp-1"), any(Instant.class), any(Instant.class)))
                 .thenReturn(List.of(event("t1", now.minusSeconds(20))));
 
         PatternDetectionService service = new PatternDetectionService(events, incidents, 2, 30);
 
-        assertThat(service.onNewError("fp-1")).isNull();
+        assertThat(service.onNewError("fp-1", Instant.now())).isNull();
         verify(incidents, never()).save(any());
-        verify(events).findByFingerprintAndOccurredAtAfterOrderByOccurredAtAsc(anyString(), any(Instant.class));
+        verify(events).findByFingerprintAndOccurredAtBetweenOrderByOccurredAtAsc(anyString(), any(Instant.class), any(Instant.class));
     }
 
     private CapturedEvent event(String traceId, Instant at) {

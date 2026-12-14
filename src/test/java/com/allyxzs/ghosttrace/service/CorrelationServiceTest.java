@@ -26,12 +26,12 @@ class CorrelationServiceTest {
         EventPersistenceService persistence = mock(EventPersistenceService.class);
         ObjectProvider<EventEnricher> enrichers = enricherProvider();
 
-        Instant at = Instant.now();
+        Instant at = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         when(events.existsByTraceIdAndServiceNameAndEventTypeAndOccurredAt(
                 "t1", "checkout-api", "EXCEPTION", at)).thenReturn(true);
         when(events.findByTraceIdOrderByOccurredAtAsc("t1")).thenReturn(List.of());
 
-        CorrelationService service = new CorrelationService(events, persistence, enrichers);
+        CorrelationService service = new CorrelationService(events, persistence, mock(PatternDetectionService.class), enrichers);
         service.process(request("t1", at));
 
         verify(persistence, never()).persist(any(), anyString());
@@ -43,13 +43,13 @@ class CorrelationServiceTest {
         EventPersistenceService persistence = mock(EventPersistenceService.class);
         ObjectProvider<EventEnricher> enrichers = enricherProvider();
 
-        Instant at = Instant.now();
+        Instant at = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         when(events.existsByTraceIdAndServiceNameAndEventTypeAndOccurredAt(
                 "t1", "checkout-api", "EXCEPTION", at)).thenReturn(false);
         when(events.findByTraceIdOrderByOccurredAtAsc("t1")).thenReturn(
                 List.of(event("t1", "checkout-api", "ERROR", at)));
 
-        CorrelationService service = new CorrelationService(events, persistence, enrichers);
+        CorrelationService service = new CorrelationService(events, persistence, mock(PatternDetectionService.class), enrichers);
         service.process(request("t1", at));
 
         verify(persistence).persist(any(), anyString());
@@ -61,7 +61,7 @@ class CorrelationServiceTest {
         EventPersistenceService persistence = mock(EventPersistenceService.class);
         ObjectProvider<EventEnricher> enrichers = enricherProvider();
 
-        CorrelationService service = new CorrelationService(events, persistence, enrichers);
+        CorrelationService service = new CorrelationService(events, persistence, mock(PatternDetectionService.class), enrichers);
 
         service.process(new EventRequest(null, null, null, "svc", null, null, null,
                 null, null, null, null, null, null, null));
@@ -86,12 +86,12 @@ class CorrelationServiceTest {
         };
         ObjectProvider<EventEnricher> enrichers = enricherProvider(broken);
 
-        Instant at = Instant.now();
+        Instant at = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         when(events.existsByTraceIdAndServiceNameAndEventTypeAndOccurredAt(anyString(), anyString(),
                 anyString(), any(Instant.class))).thenReturn(true);
         when(events.findByTraceIdOrderByOccurredAtAsc(anyString())).thenReturn(List.of());
 
-        CorrelationService service = new CorrelationService(events, persistence, enrichers);
+        CorrelationService service = new CorrelationService(events, persistence, mock(PatternDetectionService.class), enrichers);
 
         assertThatCode(() -> service.process(request("t1", at))).doesNotThrowAnyException();
     }
@@ -102,7 +102,7 @@ class CorrelationServiceTest {
         EventPersistenceService persistence = mock(EventPersistenceService.class);
         ObjectProvider<EventEnricher> enrichers = enricherProvider();
 
-        CorrelationService service = new CorrelationService(events, persistence, enrichers);
+        CorrelationService service = new CorrelationService(events, persistence, mock(PatternDetectionService.class), enrichers);
 
         assertThatCode(() -> service.process(null)).doesNotThrowAnyException();
     }

@@ -16,6 +16,7 @@ import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
 import org.springframework.kafka.support.serializer.JsonSerializer;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
+import org.springframework.kafka.test.EmbeddedKafkaKraftBroker;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 
 import java.time.Duration;
@@ -39,7 +40,7 @@ class KafkaRoundTripEmbeddedTest {
 
     @BeforeAll
     static void setUp() {
-        broker = new EmbeddedKafkaBroker(1);
+        broker = new EmbeddedKafkaKraftBroker(1, 1);
         broker.afterPropertiesSet();
 
         Map<String, Object> producerProps =

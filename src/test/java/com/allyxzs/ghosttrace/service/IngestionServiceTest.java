@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
 
 import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,6 +28,7 @@ class IngestionServiceTest {
                     com.allyxzs.ghosttrace.domain.CapturedEvent e =
                             new com.allyxzs.ghosttrace.domain.CapturedEvent();
                     e.setTraceId("trace-1");
+                    org.springframework.test.util.ReflectionTestUtils.setField(e, "id", UUID.randomUUID());
                     return e;
                 });
 
@@ -34,10 +37,9 @@ class IngestionServiceTest {
         when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(null));
 
         PatternDetectionService detection = mock(PatternDetectionService.class);
-        when(detection.onNewError(anyString())).thenReturn(null);
+        when(detection.onNewError(anyString(), any())).thenReturn(null);
 
-        IngestionService service = new IngestionService(persistence, kafka, detection,
-                Runnable::run, "ghosttrace.events");
+        IngestionService service = service(persistence, kafka, detection);
 
         IngestionService.IngestionResult result = service.ingest(request("trace-1"));
 
@@ -60,10 +62,9 @@ class IngestionServiceTest {
         when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(null));
 
         PatternDetectionService detection = mock(PatternDetectionService.class);
-        when(detection.onNewError(anyString())).thenReturn(null);
+        when(detection.onNewError(anyString(), any())).thenReturn(null);
 
-        IngestionService service = new IngestionService(persistence, kafka, detection,
-                Runnable::run, "ghosttrace.events");
+        IngestionService service = service(persistence, kafka, detection);
 
         var e1 = service.ingest(request("trace-1"));
         var e2 = service.ingest(request("trace-2"));
@@ -78,6 +79,7 @@ class IngestionServiceTest {
             com.allyxzs.ghosttrace.domain.CapturedEvent e =
                     new com.allyxzs.ghosttrace.domain.CapturedEvent();
             e.setTraceId("trace-1");
+            org.springframework.test.util.ReflectionTestUtils.setField(e, "id", UUID.randomUUID());
             return e;
         });
 
@@ -87,10 +89,9 @@ class IngestionServiceTest {
                 .thenThrow(new IllegalStateException("broker unreachable"));
 
         PatternDetectionService detection = mock(PatternDetectionService.class);
-        when(detection.onNewError(anyString())).thenReturn(null);
+        when(detection.onNewError(anyString(), any())).thenReturn(null);
 
-        IngestionService service = new IngestionService(persistence, kafka, detection,
-                Runnable::run, "ghosttrace.events");
+        IngestionService service = service(persistence, kafka, detection);
 
         var result = service.ingest(request("trace-1"));
 
@@ -112,15 +113,15 @@ class IngestionServiceTest {
         when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(null));
 
         PatternDetectionService detection = mock(PatternDetectionService.class);
-        when(detection.onNewError(anyString())).thenReturn(42L);
+        UUID incidentId = UUID.randomUUID();
+        when(detection.onNewError(anyString(), any())).thenReturn(incidentId);
 
-        IngestionService service = new IngestionService(persistence, kafka, detection,
-                Runnable::run, "ghosttrace.events");
+        IngestionService service = service(persistence, kafka, detection);
 
         var result = service.ingest(request("trace-1"));
 
         assertThat(result.incidentDetected()).isTrue();
-        assertThat(result.incidentId()).isEqualTo(42L);
+        assertThat(result.incidentId()).isEqualTo(incidentId);
     }
 
     @Test
@@ -130,14 +131,23 @@ class IngestionServiceTest {
         KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);
         PatternDetectionService detection = mock(PatternDetectionService.class);
 
-        IngestionService service = new IngestionService(persistence, kafka, detection,
-                Runnable::run, "ghosttrace.events");
+        IngestionService service = service(persistence, kafka, detection);
 
         EventRequest invalid = new EventRequest(" ", null, null, "svc", null, null,
                 null, null, null, null, null, null, null, Instant.now());
 
         assertThatThrownBy(() -> service.ingest(invalid))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private IngestionService service(EventPersistenceService persistence,
+                                     KafkaTemplate<String, Object> kafka,
+                                     PatternDetectionService detection) {
+        com.allyxzs.ghosttrace.repository.CapturedEventRepository events =
+                mock(com.allyxzs.ghosttrace.repository.CapturedEventRepository.class);
+        when(events.findFirstByTraceIdAndServiceNameAndEventTypeAndOccurredAtOrderByReceivedAtAsc(
+                anyString(), anyString(), anyString(), any())).thenReturn(Optional.empty());
+        return new IngestionService(persistence, events, kafka, detection, "ghosttrace.events");
     }
 
     private EventRequest request(String traceId) {
