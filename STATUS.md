@@ -1,39 +1,44 @@
-# STATUS do GhostTrace — 2026-11-26
+# STATUS do GhostTrace — 2026-12-14 (0.2.0)
 
 ## Como executar os testes
 
-`mvn test` (Java 25, Maven 3.9+). Nenhum perfil ou serviço externo necessário: o round-trip Kafka usa broker embutido (`spring-kafka-test`); os demais testes usam Mockito.
+`make verify` (ou `mvn -B verify`, Java 25, Maven 3.9+). Nenhum serviço externo necessário:
+integração sobre H2 e round-trip Kafka com broker embutido (`spring-kafka-test`).
 
-## Testes executados e resultados reais
+## Verificação real desta versão
 
-**Nenhum teste foi executado.** Este ambiente não possui Maven/Java para rodar a suíte, e o projeto não foi compilado nesta sessão. A suíte foi ampliada e revisada estaticamente, mas os resultados abaixo são os **esperados**, não observados:
+Executado em 2026-12-14 com Temurin JDK 25.0.5.1 e Maven 3.9.16:
 
-| Suíte | Cobre | Resultado |
-|---|---|---|
-| `EventSanitizerTest` | normalização, defaults, truncamento, determinismo do fingerprint | **não executado** |
-| `IngestionServiceTest` | persistência+publicação, chave fingerprint, Kafka indisponível, detecção disparada, validação | **não executado** |
-| `CorrelationServiceTest` | deduplicação, persistência de inéditos, rejeição de inválidos, isolamento de enriquecedor, nulo | **não executado** |
-| `EventConsumerTest` | delegação, relançamento para política de retry, nulo | **não executado** |
-| `KafkaSerializationTest` | round-trip com mapper compartilhado, poison pill → nulo | **não executado** |
-| `KafkaRoundTripEmbeddedTest` | round-trip real (broker embutido): publicação, chave, consumo, Instant | **não executado** |
-| `KafkaUnavailableTest` | falha de conexão fail-fast (broker ausente) | **não executado** |
-| `PatternDetectionServiceTest` | janela, limiar, corrida de criação | **não executado** |
+- `mvn test`: **36/36 testes verdes** (unitários + integração ponta a ponta da API sobre H2:
+  ingestão idempotente, detecção, timeline, relatório com escape, replay com atributos
+  mascarados, stats, busca e erros em JSON).
+- `mvn package -DskipTests`: jar `ghosttrace-0.2.0.jar` (82 MB) gerado.
+- Dashboard servido e fotografado em Chromium headless (modo demonstração, API fora do ar):
+  cards, incidentes, timeline em waterfall, relatório e eventos conferidos visualmente.
 
-Ao rodar `mvn test`, preencha os resultados reais nesta tabela antes de publicar.
+### Não executado localmente (limites honestos)
 
-## Testes não executados e motivos
+- **`KafkaRoundTripEmbeddedTest`** (1 teste): o broker embutido não sobe no ambiente de
+  desenvolvimento desta sessão (TCP local de processos Java é bloqueado pelo sandbox). O
+  teste compila e roda na CI, onde há rede local normal. Total da suíte: 37 testes.
+- **Docker**: imagem e compose não foram buildados localmente (sem Docker no ambiente);
+  a CI builda a imagem. O compose completo (PostgreSQL + Kafka + app) não foi exercitado
+  de ponta a ponta.
+- **PostgreSQL real**: a integração usa H2 em modo PostgreSQL com schema do Hibernate;
+  as migrations Flyway (`V1`/`V2`) não rodaram contra um PostgreSQL de verdade nesta sessão.
+- **Perfil `prod`** não foi executado; o `ProductionGuard` é coberto por revisão de código.
 
-Todos, conforme acima: ausência de Maven/Java 25 no ambiente desta sessão. Especificamente, o round-trip embutido e o teste de Kafka indisponível exigem execução real do broker embutido, o que não é possível sem build.
+## Implementado
 
-## Implementado (verificado estaticamente)
-
-- API de ingestão com sanitização/validação e cópia durável antes da publicação.
-- Contrato Kafka simétrico (mesmo mapper, `EventRequest` tipado, chave fingerprint, produtor idempotente `acks=all`).
-- Consumidor com processamento real: validação, deduplicação, persistência de inéditos, correlação por `traceId`, log estruturado, gancho de enriquecimento.
-- Recuperação: `ErrorHandlingDeserializer`, `DefaultErrorHandler` (2 retries, descarte auditado).
-- Migrations Flyway consistentes com as entidades (incl. índice composto da deduplicação).
-- Perfil `prod` com credenciais obrigatórias, `ProductionGuard`, Actuator mínimo.
-- Handler global de erros (corpo ilegível, tipo inválido, `IllegalArgumentException`).
+- Ingestão idempotente com sanitização completa (caixa/trim/controle, máscara de segredos,
+  limites de atributos, precisão de microssegundos para a deduplicação casar).
+- Detecção de intermitência ancorada no evento, com reabertura de incidente resolvido,
+  contagem histórica e cobertura de produtores diretos ao Kafka.
+- Timeline limitada com flag de truncamento, relatório Markdown com escape, replay com
+  atributos como objeto, busca de eventos, stats e dashboard embutido.
+- Perfil `prod` com credenciais obrigatórias, `ProductionGuard` na subida do contexto,
+  Actuator mínimo; erros da API em JSON sem stacktrace.
+- Docker multi-stage sem root + healthcheck, compose com a aplicação e portas locais.
 
 ## Planejado / parcial (não declarar como concluído)
 
@@ -41,4 +46,3 @@ Todos, conforme acima: ausência de Maven/Java 25 no ambiente desta sessão. Esp
 - Detecção estatística e correlação entre fingerprints distintos.
 - Autenticação/autorização na API.
 - Cache de traces recentes no consumidor.
-- Execução controlada em produção ainda não validada (o perfil `prod` existe, mas o serviço não rodou sob ele nesta sessão).

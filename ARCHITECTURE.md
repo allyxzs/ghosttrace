@@ -2,7 +2,7 @@
 
 ## Visão geral
 
-O GhostTrace é um serviço Spring Boot (Java 25, Spring Boot 3.5) que ingere eventos de aplicações Java com contexto OpenTelemetry, os persiste no PostgreSQL, os publica no Kafka e os processa de forma assíncrona para correlação por `traceId`, deduplicação e detecção de intermitência. Um MVP de interface web (Landing + dashboard) existe em `docs/` e é estático.
+O GhostTrace é um serviço Spring Boot (Java 25, Spring Boot 3.5.16) que ingere eventos de aplicações Java com contexto OpenTelemetry, os persiste no PostgreSQL, os publica no Kafka e os processa de forma assíncrona para correlação por `traceId`, deduplicação e detecção de intermitência. O dashboard web é servido pela própria aplicação em `/` (`src/main/resources/static/index.html`, sem fontes externas; modo demonstração rotulado quando a API está fora do ar).
 
 ## Componentes
 
@@ -36,15 +36,15 @@ Recuperação: a cópia durável no PostgreSQL (gravada antes da publicação) �
 
 ### Persistência
 
-PostgreSQL 17. Flyway (`V1__initial_schema.sql`): tabelas `events` (índices por `trace_id` composto — também atende a verificação de duplicidade — `fingerprint` e `occurred_at`), `incidents` (fingerprint único, protege contra corridas de criação; corrida residual tratada em código) e `replays`. Mapeamento JSONB via `@JdbcTypeCode(SqlTypes.JSON)` (Hibernate 6). JPA `ddl-auto: none` — o schema é da Flyway.
+PostgreSQL 17. Flyway (`V1__initial_schema.sql`, `V2__resolved_at_and_indexes.sql`): tabelas `events` (índices por `trace_id` composto — também atende a verificação de duplicidade — `fingerprint` e `occurred_at`), `incidents` (fingerprint único, protege contra corridas de criação; corrida residual tratada em código) e `replays`. Mapeamento JSONB via `@JdbcTypeCode(SqlTypes.JSON)` (Hibernate 6). JPA `ddl-auto: none` — o schema é da Flyway.
 
 ### Detecção de intermitência
 
-Heurística configurável: ≥ `ghosttrace.detection.min-occurrences` (padrão 2) ocorrências do mesmo fingerprint dentro de `ghosttrace.detection.window-minutes` (padrão 30) abre/atualiza um `Incident` (status OPEN/INVESTIGATING/RESOLVED) com contagem e primeira/última ocorrência. É uma heurística explícita — ainda não há modelos estatísticos, e as regras de correlação entre fingerprints distintos não estão implementadas.
+Heurística configurável: ≥ `ghosttrace.detection.min-occurrences` (padrão 2, mínimo 2) ocorrências do mesmo fingerprint dentro de `ghosttrace.detection.window-minutes` (padrão 30) abre/atualiza um `Incident` (status OPEN/INVESTIGATING/RESOLVED). A janela é ancorada no instante do evento, a contagem é o total histórico do fingerprint, incidente RESOLVED reabre se a falha voltar e produtores diretos ao Kafka também disparam a detecção. É uma heurística explícita — ainda não há modelos estatísticos, e as regras de correlação entre fingerprints distintos não estão implementadas.
 
 ### Timeline, replay e relatório
 
-`GET /incidents/{id}/timeline` (`TimelineBuilder`) reconstrói a sequência por trace, com contagens e janela total. `POST /incidents/{id}/replay` (`ReplayService`) registra o cenário JSON; a execução controlada de chamadas reais não está implementada. `GET /incidents/{id}/report` (`ReportGenerator`) gera Markdown.
+`GET /incidents/{id}/timeline` (`TimelineBuilder`) reconstrói a sequência por trace em consulta única, limitada a 500 passos com flag `truncated`. `POST /incidents/{id}/replay` (`ReplayService`) registra o cenário JSON; a execução controlada de chamadas reais não está implementada. `GET /incidents/{id}/report` (`ReportGenerator`) gera Markdown.
 
 ## Segurança
 
